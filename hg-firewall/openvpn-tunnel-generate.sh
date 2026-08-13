@@ -647,6 +647,7 @@ generate_client_ovpn() {
     local default_remote_host="$DEFAULT_REMOTE_HOST"
     local default_dns_server="${DEFAULT_DNS_SERVER:-${dns_conf:-$conf_ip1}}"
     local default_dns_domain="${DEFAULT_DNS_DOMAIN:-${domain_conf:-example.local}}"
+    local saved_route_count=${#DEFAULT_ROUTE_NETS[@]}
     local -a default_route_nets=("${DEFAULT_ROUTE_NETS[@]}")
     local -a default_route_masks=("${DEFAULT_ROUTE_MASKS[@]}")
 
@@ -665,18 +666,38 @@ generate_client_ovpn() {
     local remote_host route_net route_mask dns_server dns_domain
     local default_route_net default_route_mask
     local next_route_index=0 existing_route_index=0 duplicate_route=0
+    local base_route_count=0
+    local additional_route_prompt="Weitere Route hinzufügen?"
     local -a route_nets=() route_masks=() route_lines=()
 
     subsection "CLIENT-EINSTELLUNGEN"
     ask_value remote_host "Remote Host (z. B. vpn.example.de)" "$default_remote_host" is_single_token "Remote Host"
 
     subsection "ROUTEN"
-    ask_value route_net "Zielnetz (Route 1)" "${default_route_nets[0]}" is_ipv4 "Zielnetz"
-    ask_value route_mask "Netzmaske (Route 1)" "${default_route_masks[0]}" is_netmask "Netzmaske"
-    route_nets+=("$route_net")
-    route_masks+=("$route_mask")
+    if (( saved_route_count > 0 )); then
+        if (( saved_route_count == 1 )); then
+            info "1 gespeicherte Route aus ${STD_FILE} wird automatisch übernommen:"
+        else
+            info "${saved_route_count} gespeicherte Routen aus ${STD_FILE} werden automatisch übernommen:"
+        fi
+        for (( existing_route_index=0; existing_route_index<saved_route_count; existing_route_index++ )); do
+            route_nets+=("${DEFAULT_ROUTE_NETS[$existing_route_index]}")
+            route_masks+=("${DEFAULT_ROUTE_MASKS[$existing_route_index]}")
+            info "  Route $((existing_route_index + 1)): ${DEFAULT_ROUTE_NETS[$existing_route_index]} ${DEFAULT_ROUTE_MASKS[$existing_route_index]} via ${conf_ip1}"
+        done
+        additional_route_prompt="Weitere Route zusätzlich zu den gespeicherten Routen hinzufügen?"
+        next_route_index=$saved_route_count
+    else
+        info "Keine gespeicherten Routen in ${STD_FILE} gefunden."
+        ask_value route_net "Zielnetz (Route 1)" "${default_route_nets[0]}" is_ipv4 "Zielnetz"
+        ask_value route_mask "Netzmaske (Route 1)" "${default_route_masks[0]}" is_netmask "Netzmaske"
+        route_nets+=("$route_net")
+        route_masks+=("$route_mask")
+        next_route_index=1
+    fi
 
-    next_route_index=1
+    base_route_count=${#route_nets[@]}
+
     while (( ${#route_nets[@]} < 99 )); do
         default_route_net="${default_route_nets[$next_route_index]:-}"
         default_route_mask="${default_route_masks[$next_route_index]:-255.255.255.0}"
@@ -685,9 +706,12 @@ generate_client_ovpn() {
             info "Nächster gespeicherter Standardwert: ${default_route_net} ${default_route_mask}"
         fi
 
-        if ! ask_yes_no "Weitere Route hinzufügen?"; then
+        if ! ask_yes_no "$additional_route_prompt"; then
             break
         fi
+
+        # Ab der ersten zusätzlichen Route genügt die kürzere Folgefrage.
+        additional_route_prompt="Weitere Route hinzufügen?"
 
         while true; do
             ask_value route_net "Zielnetz (Route $((${#route_nets[@]} + 1)))" "$default_route_net" is_ipv4 "Zielnetz"
@@ -720,11 +744,13 @@ generate_client_ovpn() {
         warn "Die maximale Anzahl von 99 Routen wurde erreicht."
     fi
 
-    info
-    info "Ausgewählte Routen:"
-    for (( existing_route_index=0; existing_route_index<${#route_nets[@]}; existing_route_index++ )); do
-        info "  Route $((existing_route_index + 1)): ${route_nets[$existing_route_index]} ${route_masks[$existing_route_index]} via ${conf_ip1}"
-    done
+    if (( saved_route_count == 0 || ${#route_nets[@]} > base_route_count )); then
+        info
+        info "Alle verwendeten Routen:"
+        for (( existing_route_index=0; existing_route_index<${#route_nets[@]}; existing_route_index++ )); do
+            info "  Route $((existing_route_index + 1)): ${route_nets[$existing_route_index]} ${route_masks[$existing_route_index]} via ${conf_ip1}"
+        done
+    fi
 
     subsection "DHCP-OPTIONEN"
     ask_value dns_server "DNS-Server" "$default_dns_server" is_ipv4 "DNS-Server"
