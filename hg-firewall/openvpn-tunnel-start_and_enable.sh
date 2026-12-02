@@ -1,13 +1,13 @@
 #!/bin/bash
 
 ##############################################################################################################################################
-# Dieses Script sucht nach Tunnelpaaren (*.conf + *.key) überprüft deren Status (läuft + läuft als Service), und bietet ggf. einen Start an. #
+# Dieses Script prueft Tunnelpaare (*.conf + *.key) und bietet Start, Stop sowie Aktivierung und Deaktivierung des Autostarts an.
 ##############################################################################################################################################
 
 # Verzeichnis mit OpenVPN-Dateien
 DIR="${1:-/etc/openvpn}"
 
-# Farben für Konsole
+# Farben fuer Konsole
 RED="\e[31m"
 GREEN="\e[32m"
 NC="\e[0m"   # No Color
@@ -20,9 +20,11 @@ shopt -s nullglob
 # Arrays
 declare -a to_start
 declare -a to_enable
+declare -a to_stop
+declare -a to_disable
 
 ##############################################
-# 1. Alle CONF-Dateien prüfen
+# 1. Alle CONF-Dateien pruefen
 ##############################################
 for conf_file in "$DIR"/*.conf; do
     [ -e "$conf_file" ] || continue
@@ -38,6 +40,7 @@ for conf_file in "$DIR"/*.conf; do
         if systemctl is-active --quiet "openvpn@${name}"; then
             svc_status="running"
             svc_out="${GREEN}running${NC}"
+            to_stop+=("$name")
         else
             svc_status="not-running"
             svc_out="${RED}not-running${NC}"
@@ -48,6 +51,7 @@ for conf_file in "$DIR"/*.conf; do
         if systemctl is-enabled "openvpn@${name}" &>/dev/null; then
             enabled_status="enabled"
             enabled_out="${GREEN}enabled${NC}"
+            to_disable+=("$name")
         else
             enabled_status="not-enabled"
             enabled_out="${RED}not-enabled${NC}"
@@ -85,7 +89,7 @@ for key_file in "$DIR"/*.key; do
 done
 
 ##############################################
-# 3. Rückfrage: Tunnel starten
+# 3. Rueckfrage: Tunnel starten
 ##############################################
 echo
 if [[ ${#to_start[@]} -eq 0 ]]; then
@@ -113,7 +117,7 @@ else
 fi
 
 ##############################################
-# 4. Rückfrage: Tunnel für Autostart registrieren (enable)
+# 4. Rueckfrage: Tunnel fuer Autostart registrieren (enable)
 ##############################################
 echo
 if [[ ${#to_enable[@]} -eq 0 ]]; then
@@ -137,6 +141,70 @@ else
         echo -e "${GREEN}Enable-Vorgang abgeschlossen.${NC}"
     else
         echo "Keine Tunnel aktiviert."
+    fi
+fi
+
+echo
+##############################################
+# 5. Rueckfrage: Bereits laufende Tunnel stoppen
+##############################################
+# Die Listen stammen aus der Statuspruefung vor den Aenderungen oben.
+# Neu gestartete oder aktivierte Tunnel werden hier nicht rueckgaengig gemacht.
+if [[ ${#to_stop[@]} -eq 0 ]]; then
+    echo "Keine zuvor laufenden vollständigen Tunnel zum Stoppen vorhanden."
+else
+    echo "Folgende vollständige Tunnel (conf+key) liefen bei der Statusprüfung:"
+    for name in "${to_stop[@]}"; do
+        echo " - ${name}"
+    done
+
+    echo
+    read -rp "Sollen diese Tunnel jetzt gestoppt werden? (j/n): " answer_stop
+
+    if [[ "$answer_stop" =~ ^[JjYy]$ ]]; then
+        echo
+        echo "Stoppe Tunnel..."
+        for name in "${to_stop[@]}"; do
+            echo " -> systemctl stop openvpn@${name}"
+            if systemctl stop "openvpn@${name}"; then
+                echo -e "${GREEN}Tunnel ${name} gestoppt.${NC}"
+            else
+                echo -e "${RED}Tunnel ${name} konnte nicht gestoppt werden.${NC}" >&2
+            fi
+        done
+    else
+        echo "Keine Tunnel gestoppt."
+    fi
+fi
+
+##############################################
+# 6. Rueckfrage: Autostart deaktivieren (disable)
+##############################################
+echo
+if [[ ${#to_disable[@]} -eq 0 ]]; then
+    echo "Keine zuvor für Autostart aktivierten vollständigen Tunnel vorhanden."
+else
+    echo "Folgende vollständige Tunnel (conf+key) waren bei der Statusprüfung für Autostart aktiviert:"
+    for name in "${to_disable[@]}"; do
+        echo " - ${name}"
+    done
+
+    echo
+    read -rp "Soll der Autostart dieser Tunnel deaktiviert werden (systemctl disable)? (j/n): " answer_disable
+
+    if [[ "$answer_disable" =~ ^[JjYy]$ ]]; then
+        echo
+        echo "Deaktiviere Autostart..."
+        for name in "${to_disable[@]}"; do
+            echo " -> systemctl disable openvpn@${name}"
+            if systemctl disable "openvpn@${name}"; then
+                echo -e "${GREEN}Autostart für ${name} deaktiviert.${NC}"
+            else
+                echo -e "${RED}Autostart für ${name} konnte nicht deaktiviert werden.${NC}" >&2
+            fi
+        done
+    else
+        echo "Kein Autostart deaktiviert."
     fi
 fi
 
